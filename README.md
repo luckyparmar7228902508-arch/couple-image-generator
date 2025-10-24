@@ -1,31 +1,44 @@
-# Couple Image Generator
+# Couple Pose Generator
 
-## Project Overview
-This repository contains a couple image generator, which allows users to create and customize images of couples based on various parameters.
+A lightweight, client-side web app to generate paired human poses (two people) with seed-based reproducibility, pose categories, a 2D skeleton renderer, and export options (PNG, JSON, prompt).
+
+## Quick start
+
+- Open `index.html` in your browser. No build step or server needed.
+- Click "Randomize" or set a seed; adjust sliders; click "New pose".
 
 ## Features
-- Generate images of couples
-- Customize appearance and style
-- Easy to use interface
 
-## Installation
-To install the project, clone the repository and install the necessary dependencies:
+- Seeded generation for reproducible poses
+- Pose categories: Any, Romantic, Casual, Dynamic, Dance, Seated, Action
+- Adjustable height difference, closeness, and pose complexity
+- Mirror and swap options
+- Canvas renderer for two color-coded skeletons
+- Exports: PNG image, JSON pose data, and a text prompt
 
-```bash
-git clone https://github.com/luckyparmar7228902508-arch/couple-image-generator.git
-cd couple-image-generator
-# Install dependencies
-```
+## How it works
 
-## Usage
-Run the application using the command:
+- Procedural generator creates two skeletons with human-like proportions and applies interaction templates (e.g., holding hands, hug, dance hold, back-to-back, high-five, walking, seated, lift, piggyback).
+- Rendering uses HTML5 Canvas; everything is client-side.
+- Copyable prompt briefly describes the generated pose for downstream image models.
 
-```bash
-# Command to run the application
-```
+## File structure
 
-## Contributing
-Contributions are welcome! Please submit a pull request for any improvements or features.
+- `index.html`: App layout and controls
+- `styles.css`: Styling and layout
+- `app.js`: Pose generator, renderer, and UI wiring
+
+## Export formats
+
+- PNG: Screenshot of the canvas
+- JSON: Includes options, proportions, interaction type, and per-joint coordinates for both skeletons
+- Prompt: One-line textual summary
+
+## Notes
+
+- Coordinates are normalized to the canvas size (0..1 in both axes) for portability across resolutions.
+- This is a 2D schematic skeleton meant for pose exploration and as a guide for artists or models.
 
 ## License
-This project is licensed under the MIT License.
+
+MIT
