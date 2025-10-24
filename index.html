@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Couple Pose Generator - Discover Perfect Poses Together</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <div class="header-content">
+                <h1 class="title">
+                    <i class="fas fa-heart"></i>
+                    Couple Pose Generator
+                </h1>
+                <p class="subtitle">Discover perfect poses for your romantic photoshoots</p>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <div class="controls-section">
+                <div class="filters-container">
+                    <div class="filter-group">
+                        <label for="category-select">
+                            <i class="fas fa-tags"></i>
+                            Category
+                        </label>
+                        <select id="category-select" class="filter-select">
+                            <option value="all">All Categories</option>
+                            <option value="romantic">Romantic</option>
+                            <option value="playful">Playful</option>
+                            <option value="formal">Formal</option>
+                            <option value="casual">Casual</option>
+                            <option value="seasonal">Seasonal</option>
+                            <option value="adventure">Adventure</option>
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label for="difficulty-select">
+                            <i class="fas fa-signal"></i>
+                            Difficulty
+                        </label>
+                        <select id="difficulty-select" class="filter-select">
+                            <option value="all">All Levels</option>
+                            <option value="easy">Easy</option>
+                            <option value="intermediate">Intermediate</option>
+                            <option value="advanced">Advanced</option>
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label for="location-select">
+                            <i class="fas fa-map-marker-alt"></i>
+                            Location
+                        </label>
+                        <select id="location-select" class="filter-select">
+                            <option value="all">Any Location</option>
+                            <option value="indoor">Indoor</option>
+                            <option value="outdoor">Outdoor</option>
+                            <option value="studio">Studio</option>
+                            <option value="nature">Nature</option>
+                        </select>
+                    </div>
+
+                    <div class="filter-group">
+                        <label for="props-select">
+                            <i class="fas fa-magic"></i>
+                            Props
+                        </label>
+                        <select id="props-select" class="filter-select">
+                            <option value="all">Any Props</option>
+                            <option value="none">No Props</option>
+                            <option value="simple">Simple Props</option>
+                            <option value="elaborate">Elaborate Props</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="action-buttons">
+                    <button id="generate-btn" class="btn btn-primary">
+                        <i class="fas fa-random"></i>
+                        Generate Pose
+                    </button>
+                    <button id="surprise-btn" class="btn btn-secondary">
+                        <i class="fas fa-gift"></i>
+                        Surprise Me!
+                    </button>
+                </div>
+            </div>
+
+            <div class="pose-display-section">
+                <div id="pose-card" class="pose-card hidden">
+                    <div class="pose-header">
+                        <h2 id="pose-title" class="pose-title"></h2>
+                        <div class="pose-meta">
+                            <span id="pose-category" class="pose-category"></span>
+                            <span id="pose-difficulty" class="pose-difficulty"></span>
+                        </div>
+                        <button id="favorite-btn" class="favorite-btn" title="Add to favorites">
+                            <i class="far fa-heart"></i>
+                        </button>
+                    </div>
+                    
+                    <div class="pose-content">
+                        <div class="pose-description">
+                            <h3><i class="fas fa-info-circle"></i> Description</h3>
+                            <p id="pose-description"></p>
+                        </div>
+
+                        <div class="pose-instructions">
+                            <h3><i class="fas fa-list-ol"></i> Instructions</h3>
+                            <ol id="pose-steps"></ol>
+                        </div>
+
+                        <div class="pose-details">
+                            <div class="detail-item">
+                                <i class="fas fa-map-marker-alt"></i>
+                                <span>Location: <span id="pose-location"></span></span>
+                            </div>
+                            <div class="detail-item">
+                                <i class="fas fa-magic"></i>
+                                <span>Props: <span id="pose-props"></span></span>
+                            </div>
+                            <div class="detail-item">
+                                <i class="fas fa-clock"></i>
+                                <span>Duration: <span id="pose-duration"></span></span>
+                            </div>
+                        </div>
+
+                        <div class="pose-tips">
+                            <h3><i class="fas fa-lightbulb"></i> Pro Tips</h3>
+                            <ul id="pose-tips-list"></ul>
+                        </div>
+                    </div>
+
+                    <div class="pose-actions">
+                        <button id="share-btn" class="btn btn-outline">
+                            <i class="fas fa-share"></i>
+                            Share
+                        </button>
+                        <button id="save-btn" class="btn btn-outline">
+                            <i class="fas fa-download"></i>
+                            Save
+                        </button>
+                        <button id="new-pose-btn" class="btn btn-primary">
+                            <i class="fas fa-redo"></i>
+                            New Pose
+                        </button>
+                    </div>
+                </div>
+
+                <div id="welcome-message" class="welcome-message">
+                    <div class="welcome-content">
+                        <i class="fas fa-camera-retro"></i>
+                        <h2>Ready to Strike a Pose?</h2>
+                        <p>Click "Generate Pose" to discover amazing couple poses for your next photoshoot!</p>
+                        <div class="stats">
+                            <div class="stat-item">
+                                <span class="stat-number">150+</span>
+                                <span class="stat-label">Unique Poses</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-number">6</span>
+                                <span class="stat-label">Categories</span>
+                            </div>
+                            <div class="stat-item">
+                                <span class="stat-number">3</span>
+                                <span class="stat-label">Difficulty Levels</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="favorites-section">
+                <div class="section-header">
+                    <h2><i class="fas fa-heart"></i> Your Favorite Poses</h2>
+                    <button id="clear-favorites-btn" class="btn btn-small btn-outline">
+                        <i class="fas fa-trash"></i>
+                        Clear All
+                    </button>
+                </div>
+                <div id="favorites-container" class="favorites-container">
+                    <div class="empty-favorites">
+                        <i class="far fa-heart"></i>
+                        <p>No favorite poses yet. Start generating poses and click the heart icon to save your favorites!</p>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <footer class="footer">
+            <div class="footer-content">
+                <p>&copy; 2024 Couple Pose Generator. Made with <i class="fas fa-heart"></i> for couples everywhere.</p>
+                <div class="footer-links">
+                    <a href="#" class="footer-link">About</a>
+                    <a href="#" class="footer-link">Privacy</a>
+                    <a href="#" class="footer-link">Contact</a>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <script src="poses-data.js"></script>
+    <script src="script.js"></script>
+</body>
+</html>
