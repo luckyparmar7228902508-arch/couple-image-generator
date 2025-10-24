@@ -1,44 +1,52 @@
 # Couple Pose Generator
 
-A lightweight, client-side web app to generate paired human poses (two people) with seed-based reproducibility, pose categories, a 2D skeleton renderer, and export options (PNG, JSON, prompt).
-
-## Quick start
-
-- Open `index.html` in your browser. No build step or server needed.
-- Click "Randomize" or set a seed; adjust sliders; click "New pose".
+Generate two-person poses with a seedable generator and render them on a canvas. Export as PNG or JSON, or copy a concise text prompt. Everything runs client-side in a single static page.
 
 ## Features
+- Seedable generation for reproducible results
+- Multiple pose categories (hold hands, hug, walk, dance, piggyback, lift, sitting, selfie, back-to-back, random)
+- Fine-tuning: variation, closeness, height difference, rotation, scale
+- Display controls: bones, joints, labels, silhouette style, mirror partner B
+- Export: PNG image, JSON coordinates, copy text prompt
+- Keyboard shortcuts: R (randomize), G (generate), S (PNG), J (JSON)
 
-- Seeded generation for reproducible poses
-- Pose categories: Any, Romantic, Casual, Dynamic, Dance, Seated, Action
-- Adjustable height difference, closeness, and pose complexity
-- Mirror and swap options
-- Canvas renderer for two color-coded skeletons
-- Exports: PNG image, JSON pose data, and a text prompt
+## Quick Start
+Open `index.html` in any modern browser.
 
-## How it works
+If you prefer a local server:
 
-- Procedural generator creates two skeletons with human-like proportions and applies interaction templates (e.g., holding hands, hug, dance hold, back-to-back, high-five, walking, seated, lift, piggyback).
-- Rendering uses HTML5 Canvas; everything is client-side.
-- Copyable prompt briefly describes the generated pose for downstream image models.
+```bash
+# From the project root
+python3 -m http.server 8000
+# then open http://localhost:8000 in your browser
+```
 
-## File structure
+## Usage
+1. Pick a category or choose Random.
+2. Enter a seed or click Randomize for a friendly seed.
+3. Adjust tuning sliders (variation, closeness, height diff, rotation, scale).
+4. Toggle display options (bones/joints/labels/silhouette, mirror B).
+5. Click Generate Pose. Use Export to download PNG/JSON or copy the prompt.
 
-- `index.html`: App layout and controls
-- `styles.css`: Styling and layout
-- `app.js`: Pose generator, renderer, and UI wiring
+## JSON Schema (export)
+Exported JSON contains:
 
-## Export formats
+```json
+{
+  "seed": "string",
+  "category": "string",
+  "ui": { /* current UI values */ },
+  "personA": { "head": {"x": 0, "y": 0}, "neck": {"x":0,"y":0}, "...": {} },
+  "personB": { "head": {"x": 0, "y": 0}, "neck": {"x":0,"y":0}, "...": {} },
+  "meta": { "version": 1, "generator": "couple-pose-generator" }
+}
+```
 
-- PNG: Screenshot of the canvas
-- JSON: Includes options, proportions, interaction type, and per-joint coordinates for both skeletons
-- Prompt: One-line textual summary
+Coordinates are in canvas world units with ground at y=0 and up as negative y.
 
-## Notes
-
-- Coordinates are normalized to the canvas size (0..1 in both axes) for portability across resolutions.
-- This is a 2D schematic skeleton meant for pose exploration and as a guide for artists or models.
+## Development Notes
+- All logic is in `app.js`; styles in `styles.css`; markup in `index.html`.
+- No build step required; pure HTML/CSS/JS.
 
 ## License
-
 MIT

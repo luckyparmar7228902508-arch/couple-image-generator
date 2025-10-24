@@ -1,710 +1,901 @@
-"use strict";
+/* Couple Pose Generator - Single-file module */
 
-// Couple Pose Generator - Client-side SPA
-// High-verbosity code with descriptive naming for readability
+// ---------- Utilities ----------
+const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
 
-/**
- * Utilities: seeded PRNG (sfc32) and helpers
- */
-function cyrb128(seedString) {
-  let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
-  for (let i = 0, k; i < seedString.length; i++) {
-    k = seedString.charCodeAt(i);
-    h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
-    h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
-    h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
-    h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
-  }
-  h1 = Math.imul(h3 ^ (h1 >>> 18), 597399067);
-  h2 = Math.imul(h4 ^ (h2 >>> 22), 2869860233);
-  h3 = Math.imul(h1 ^ (h3 >>> 17), 951274213);
-  h4 = Math.imul(h2 ^ (h4 >>> 19), 2716044179);
-  return [(h1 ^ h2 ^ h3 ^ h4) >>> 0, (h2 ^ h1) >>> 0, (h3 ^ h1) >>> 0, (h4 ^ h1) >>> 0];
-}
-function sfc32(a, b, c, d) {
-  return function () {
-    a >>>= 0; b >>>= 0; c >>>= 0; d >>>= 0; 
-    let t = (a + b) | 0;
-    a = b ^ (b >>> 9);
-    b = (c + (c << 3)) | 0;
-    c = (c << 21) | (c >>> 11);
-    d = (d + 1) | 0;
-    t = (t + d) | 0;
-    c = (c + t) | 0;
-    return (t >>> 0) / 4294967296;
-  };
-}
-function createSeededRng(seedString) {
-  const seed = cyrb128(seedString);
-  return sfc32(seed[0], seed[1], seed[2], seed[3]);
-}
-function randomRange(rng, min, max) { return min + (max - min) * rng(); }
-function randomChoice(rng, array) { return array[Math.floor(rng() * array.length)]; }
-function randomGaussian(rng, mean = 0, stdDev = 1) {
-  // Box-Muller transform
-  let u = 0, v = 0;
-  while (u === 0) u = rng();
-  while (v === 0) v = rng();
-  const z = Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
-  return mean + z * stdDev;
-}
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function lerp(a, b, t) { return a + (b - a) * t; }
 
-/**
- * Basic 2D vector helpers
- */
-function vec(x, y) { return { x, y }; }
+function vec(x = 0, y = 0) { return { x, y }; }
 function add(a, b) { return { x: a.x + b.x, y: a.y + b.y }; }
 function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y }; }
-function mul(a, k) { return { x: a.x * k, y: a.y * k }; }
-function dot(a, b) { return a.x * b.x + a.y * b.y; }
+function mul(a, s) { return { x: a.x * s, y: a.y * s }; }
 function len(a) { return Math.hypot(a.x, a.y); }
-function norm(a) { const L = len(a) || 1; return { x: a.x / L, y: a.y / L }; }
-function rot(a, radians) {
-  const c = Math.cos(radians), s = Math.sin(radians);
-  return { x: a.x * c - a.y * s, y: a.x * s + a.y * c };
+function norm(a) { const l = len(a) || 1; return { x: a.x / l, y: a.y / l }; }
+function rot(v, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
 }
-function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+function perp(v) { return { x: -v.y, y: v.x }; }
 
-/**
- * Pose schema and connections
- */
-const KEYPOINTS = [
-  "head", "neck",
-  "shoulderL", "shoulderR",
-  "elbowL", "elbowR",
-  "wristL", "wristR",
-  "hip", "hipL", "hipR",
-  "kneeL", "kneeR",
-  "ankleL", "ankleR",
+// ---------- RNG (seedable) ----------
+// xmur3 string hash to 32-bit seed
+function xmur3(str) {
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  return function() {
+    h = Math.imul(h ^ (h >>> 16), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    h ^= h >>> 16;
+    return h >>> 0;
+  };
+}
+
+// Mulberry32 PRNG
+function mulberry32(a) {
+  return function() {
+    let t = (a += 0x6D2B79F5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function createRng(seedStr) {
+  const seed = xmur3(seedStr)();
+  const rand = mulberry32(seed);
+  const rng = {
+    next: () => rand(),
+    range: (min, max) => min + (max - min) * rand(),
+    int: (min, max) => Math.floor(min + (max - min + 1) * rand()),
+    choose: (arr) => arr[Math.floor(rand() * arr.length)] || null,
+    shuffle: (arr) => {
+      const a = arr.slice();
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    },
+  };
+  return rng;
+}
+
+function friendlyRandomSeed() {
+  const words = [
+    "cozy","amber","mint","coral","mellow","silver","crisp","velvet","sunny","maple",
+    "lilac","bliss","ember","bloom","storm","pearl","cosmic","raven","aqua","terra"
+  ];
+  const t = Date.now();
+  const rnd = Math.floor(Math.random() * 1000);
+  return `${words[t % words.length]}-${words[(t >> 3) % words.length]}-${rnd}`;
+}
+
+// ---------- Pose Schema ----------
+const JOINTS = [
+  "head","neck","shoulderL","elbowL","wristL","shoulderR","elbowR","wristR",
+  "spine","hipL","kneeL","ankleL","hipR","kneeR","ankleR","pelvis"
 ];
-const BONE_CONNECTIONS = [
-  ["head", "neck"],
-  ["neck", "shoulderL"], ["neck", "shoulderR"],
-  ["shoulderL", "elbowL"], ["elbowL", "wristL"],
-  ["shoulderR", "elbowR"], ["elbowR", "wristR"],
-  ["neck", "hip"], ["hip", "hipL"], ["hip", "hipR"],
-  ["hipL", "kneeL"], ["kneeL", "ankleL"],
-  ["hipR", "kneeR"], ["kneeR", "ankleR"],
+const BONES = [
+  ["head","neck"],
+  ["neck","shoulderL"],["shoulderL","elbowL"],["elbowL","wristL"],
+  ["neck","shoulderR"],["shoulderR","elbowR"],["elbowR","wristR"],
+  ["neck","spine"],["spine","hipL"],["spine","hipR"],
+  ["hipL","kneeL"],["kneeL","ankleL"],
+  ["hipR","kneeR"],["kneeR","ankleR"],
+  ["shoulderL","shoulderR"],["hipL","hipR"],
 ];
 
-/**
- * Skeleton creation with limb lengths based on normalized body height (1.0 == reference height)
- */
-function createDefaultProportions(heightScale = 1) {
-  // Units in canvas-space, where 1.0 ~ canvas height fraction (later scaled)
-  const head = 0.09 * heightScale;
+function proportionsForHeight(h) {
   return {
-    headRadius: head,
-    neckLength: 0.05 * heightScale,
-    torsoLength: 0.42 * heightScale,
-    shoulderWidth: 0.36 * heightScale,
-    pelvisWidth: 0.28 * heightScale,
-    upperArm: 0.24 * heightScale,
-    forearm: 0.23 * heightScale,
-    upperLeg: 0.34 * heightScale,
-    lowerLeg: 0.33 * heightScale,
+    headRadius: h * 0.06,
+    neckLen: h * 0.05,
+    torsoLen: h * 0.34,
+    shoulderHalf: h * 0.09,
+    hipHalf: h * 0.07,
+    upperArm: h * 0.175,
+    forearm: h * 0.16,
+    thigh: h * 0.245,
+    shin: h * 0.235,
   };
 }
 
-/**
- * Build a neutral standing base skeleton around a hip anchor.
- */
-function buildNeutralSkeleton(proportions, hipCenter, facingDir = 1, variability, rng) {
-  // facingDir: +1 means facing right, -1 facing left
-  const s = proportions;
-  const shoulderHalf = s.shoulderWidth / 2;
-  const pelvisHalf = s.pelvisWidth / 2;
-
-  const neck = add(hipCenter, vec(0, -s.torsoLength));
-  const head = add(neck, vec(0, -s.neckLength - s.headRadius));
-
-  const shoulderL = add(neck, vec(-shoulderHalf, 0));
-  const shoulderR = add(neck, vec(+shoulderHalf, 0));
-  const hipL = add(hipCenter, vec(-pelvisHalf, 0));
-  const hipR = add(hipCenter, vec(+pelvisHalf, 0));
-
-  // Arms default angles slightly varied
-  const armBaseAngle = (Math.PI / 16) * (rng() - 0.5) + (facingDir > 0 ? 0 : 0);
-  const elbowL = add(shoulderL, rot(vec(0, s.upperArm), armBaseAngle + 0.5));
-  const elbowR = add(shoulderR, rot(vec(0, s.upperArm), armBaseAngle + 0.5));
-  const wristL = add(elbowL, rot(vec(0, s.forearm), armBaseAngle + 0.6));
-  const wristR = add(elbowR, rot(vec(0, s.forearm), armBaseAngle + 0.6));
-
-  // Legs in a relaxed stance
-  const kneeL = add(hipL, vec(0, s.upperLeg));
-  const kneeR = add(hipR, vec(0, s.upperLeg));
-  const ankleL = add(kneeL, vec(0, s.lowerLeg));
-  const ankleR = add(kneeR, vec(0, s.lowerLeg));
-
-  const pts = new Map();
-  pts.set("hip", hipCenter);
-  pts.set("neck", neck);
-  pts.set("head", head);
-  pts.set("shoulderL", shoulderL);
-  pts.set("shoulderR", shoulderR);
-  pts.set("elbowL", elbowL);
-  pts.set("elbowR", elbowR);
-  pts.set("wristL", wristL);
-  pts.set("wristR", wristR);
-  pts.set("hipL", hipL);
-  pts.set("hipR", hipR);
-  pts.set("kneeL", kneeL);
-  pts.set("kneeR", kneeR);
-  pts.set("ankleL", ankleL);
-  pts.set("ankleR", ankleR);
-
-  return pts;
+function solveTwoBoneIK(start, target, len1, len2, preferredBendDir) {
+  // preferredBendDir: direction vector that elbow/knee should bend toward (unit-ish)
+  const toTarget = sub(target, start);
+  const d = len(toTarget);
+  const maxReach = len1 + len2;
+  const dir = d < 1e-5 ? { x: 1, y: 0 } : mul(toTarget, 1 / d);
+  const clampedTarget = d > maxReach ? add(start, mul(dir, maxReach)) : target;
+  const dc = Math.min(maxReach, d);
+  const a = (len1 * len1 - len2 * len2 + dc * dc) / (2 * dc);
+  const h2 = Math.max(0, len1 * len1 - a * a);
+  const h = Math.sqrt(h2);
+  const base = add(start, mul(dir, a));
+  const perpDir = perp(dir);
+  const sign = (preferredBendDir.x * perpDir.x + preferredBendDir.y * perpDir.y) >= 0 ? 1 : -1;
+  const elbow = add(base, mul(perpDir, h * sign));
+  return { elbow, wrist: clampedTarget };
 }
 
-/**
- * Solve an elbow or knee joint given endpoints and segment lengths.
- */
-function solveHingeJoint(a, c, lengthAB, lengthBC, preferUp = true) {
-  // Find point B given A and C with fixed lengths AB, BC (two-circle intersection)
-  const ac = sub(c, a);
-  const d = len(ac);
-  const dClamped = Math.max(1e-6, d);
-  const x = (lengthAB ** 2 - lengthBC ** 2 + dClamped ** 2) / (2 * dClamped);
-  const ySq = Math.max(0, lengthAB ** 2 - x ** 2);
-  const y = Math.sqrt(ySq);
-  const base = add(a, mul(norm(ac), x));
-  const perp = vec(-ac.y / dClamped, ac.x / dClamped);
-  const b1 = add(base, mul(perp, y));
-  const b2 = add(base, mul(perp, -y));
-  return preferUp ? (b1.y < b2.y ? b1 : b2) : (b1.y > b2.y ? b1 : b2);
+function buildSkeleton(params) {
+  const { pelvis, facingAngle, height, wristTargets, ankleTargets, elbowHints, kneeHints, headTilt = 0, torsoLean = 0 } = params;
+  const p = proportionsForHeight(height);
+
+  // Torso and anchors
+  const forward = rot({ x: 0, y: -1 }, facingAngle);
+  const leftDir = rot({ x: -1, y: 0 }, facingAngle);
+  const rightDir = rot({ x: 1, y: 0 }, facingAngle);
+
+  const shoulderCenter = add(pelvis, add(mul(forward, -p.hipHalf * 0.1), mul({ x: 0, y: -1 }, p.torsoLen)));
+  const neck = add(shoulderCenter, mul({ x: 0, y: -1 }, p.neckLen));
+  const head = add(neck, mul(rot({ x: 0, y: -p.headRadius * 1.2 }, headTilt), 1));
+  const shoulderL = add(shoulderCenter, mul(leftDir, p.shoulderHalf));
+  const shoulderR = add(shoulderCenter, mul(rightDir, p.shoulderHalf));
+  const hipL = add(pelvis, mul(leftDir, p.hipHalf));
+  const hipR = add(pelvis, mul(rightDir, p.hipHalf));
+  const spine = add(shoulderCenter, mul({ x: 0, y: 1 }, p.torsoLen * 0.55));
+
+  // Arms IK
+  const armL = solveTwoBoneIK(shoulderL, wristTargets.L, p.upperArm, p.forearm, elbowHints.L || leftDir);
+  const armR = solveTwoBoneIK(shoulderR, wristTargets.R, p.upperArm, p.forearm, elbowHints.R || rightDir);
+
+  // Legs IK
+  const legL = solveTwoBoneIK(hipL, ankleTargets.L, p.thigh, p.shin, kneeHints.L || forward);
+  const legR = solveTwoBoneIK(hipR, ankleTargets.R, p.thigh, p.shin, kneeHints.R || forward);
+
+  const joints = {
+    head, neck,
+    shoulderL, elbowL: armL.elbow, wristL: armL.wrist,
+    shoulderR, elbowR: armR.elbow, wristR: armR.wrist,
+    spine, hipL, kneeL: legL.elbow, ankleL: legL.wrist,
+    hipR, kneeR: legR.elbow, ankleR: legR.wrist,
+    pelvis,
+  };
+  return { joints, proportions: p };
 }
 
-/**
- * Apply simple ground alignment: lowest ankle touches groundY.
- */
-function alignToGround(skeleton, groundY) {
-  const ankleL = skeleton.get("ankleL");
-  const ankleR = skeleton.get("ankleR");
-  const lowest = Math.max(ankleL.y, ankleR.y);
-  const offsetY = groundY - lowest;
-  for (const k of KEYPOINTS) {
-    skeleton.set(k, add(skeleton.get(k), vec(0, offsetY)));
+// ---------- Category Generators ----------
+const CATEGORY_DEFS = [
+  { id: "random", label: "Random" },
+  { id: "hold_hands", label: "Hold Hands" },
+  { id: "hug", label: "Hug" },
+  { id: "walk", label: "Walk Side-by-Side" },
+  { id: "dance", label: "Dance" },
+  { id: "piggyback", label: "Piggyback" },
+  { id: "lift", label: "Lift" },
+  { id: "sitting", label: "Sitting Cuddle" },
+  { id: "selfie", label: "Selfie" },
+  { id: "back_to_back", label: "Back-to-Back" },
+];
+
+function pairLayout(rng, opts) {
+  const { closeness, heightA, heightB, facingMode, groundY } = opts;
+  const minD = 60, maxD = 240;
+  const d = lerp(minD, maxD, 1 - closeness); // higher closeness -> smaller distance
+  const centerX = 0;
+  const pelvisAX = centerX - d / 2;
+  const pelvisBX = centerX + d / 2;
+
+  // Pelvis Y based on legs
+  const thighA = proportionsForHeight(heightA).thigh;
+  const shinA = proportionsForHeight(heightA).shin;
+  const thighB = proportionsForHeight(heightB).thigh;
+  const shinB = proportionsForHeight(heightB).shin;
+  const pelvisAY = groundY - (thighA + shinA - 6);
+  const pelvisBY = groundY - (thighB + shinB - 6);
+
+  let facingA = 0, facingB = 0; // 0 = facing up (-y), we will rotate in render anyway
+  if (facingMode === "toward") { facingA = -Math.PI / 2; facingB = Math.PI / 2; }
+  if (facingMode === "same") { facingA = 0; facingB = 0; }
+  if (facingMode === "away") { facingA = Math.PI; facingB = Math.PI; }
+
+  return {
+    pelvisA: vec(pelvisAX, pelvisAY),
+    pelvisB: vec(pelvisBX, pelvisBY),
+    facingA, facingB,
+  };
+}
+
+function jitter(rng, amount) { return rng.range(-amount, amount); }
+
+function genHoldHands(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness, heightA, heightB, facingMode: "same", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  const midY = Math.min(layout.pelvisA.y - pA.torsoLen * 0.4, layout.pelvisB.y - pB.torsoLen * 0.4) + jitter(rng, 6);
+  const midX = (layout.pelvisA.x + layout.pelvisB.x) / 2 + jitter(rng, 8);
+
+  const wristA_R = vec(midX - 6 + jitter(rng, 6), midY + jitter(rng, 6));
+  const wristB_L = vec(midX + 6 + jitter(rng, 6), midY + jitter(rng, 6));
+
+  const step = 10 + rng.range(0, 12);
+  const ankleA = { L: vec(layout.pelvisA.x - step, groundY), R: vec(layout.pelvisA.x + step, groundY) };
+  const ankleB = { L: vec(layout.pelvisB.x - step, groundY), R: vec(layout.pelvisB.x + step, groundY) };
+
+  const wristTargetsA = { L: vec(layout.pelvisA.x - pA.shoulderHalf * 0.2 + jitter(rng, 10), layout.pelvisA.y - pA.torsoLen * 0.2 + jitter(rng, 10)), R: wristA_R };
+  const wristTargetsB = { L: wristB_L, R: vec(layout.pelvisB.x + pB.shoulderHalf * 0.2 + jitter(rng, 10), layout.pelvisB.y - pB.torsoLen * 0.2 + jitter(rng, 10)) };
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA,
+      height: heightA,
+      wristTargets: wristTargetsA,
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+      headTilt: jitter(rng, 0.1),
+    },
+    B: {
+      pelvis: layout.pelvisB,
+      facingAngle: layout.facingB,
+      height: heightB,
+      wristTargets: wristTargetsB,
+      ankleTargets: ankleB,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+      headTilt: jitter(rng, 0.1),
+    },
+    prompt: "Two people holding hands side-by-side, relaxed arms, gentle posture",
+  };
+}
+
+function genHug(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness: Math.max(0.8, closeness), heightA, heightB, facingMode: "toward", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+  const midX = (layout.pelvisA.x + layout.pelvisB.x) / 2;
+  const chestYA = layout.pelvisA.y - pA.torsoLen * 0.6;
+  const chestYB = layout.pelvisB.y - pB.torsoLen * 0.6;
+
+  // Wrap arms around each other's back
+  const aroundOffsetX = 20 + rng.range(-6, 6);
+  const aroundOffsetY = -10 + rng.range(-6, 6);
+  const wristA_L = vec(layout.pelvisB.x - aroundOffsetX, chestYB + aroundOffsetY);
+  const wristA_R = vec(layout.pelvisB.x + aroundOffsetX * 0.3, chestYB + aroundOffsetY - 4);
+  const wristB_L = vec(layout.pelvisA.x - aroundOffsetX * 0.3, chestYA + aroundOffsetY - 4);
+  const wristB_R = vec(layout.pelvisA.x + aroundOffsetX, chestYA + aroundOffsetY);
+
+  const ankleA = { L: vec(layout.pelvisA.x - 8, groundY), R: vec(layout.pelvisA.x + 8, groundY) };
+  const ankleB = { L: vec(layout.pelvisB.x - 8, groundY), R: vec(layout.pelvisB.x + 8, groundY) };
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA,
+      height: heightA,
+      wristTargets: { L: wristA_L, R: wristA_R },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) }, // bend inward
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+      headTilt: rng.range(-0.2, 0.2),
+    },
+    B: {
+      pelvis: layout.pelvisB,
+      facingAngle: layout.facingB,
+      height: heightB,
+      wristTargets: { L: wristB_L, R: wristB_R },
+      ankleTargets: ankleB,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+      headTilt: rng.range(-0.2, 0.2),
+    },
+    prompt: "Close embrace hug, heads near, arms around back, intimate and warm",
+  };
+}
+
+function genWalk(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness, heightA, heightB, facingMode: "same", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  const stepPhase = rng.choose(["L","R"]);
+  const stepDistA = rng.range(8, 18);
+  const stepDistB = rng.range(8, 18);
+  const ankleA = stepPhase === "L"
+    ? { L: vec(layout.pelvisA.x - stepDistA, groundY), R: vec(layout.pelvisA.x + stepDistA * 0.2, groundY) }
+    : { R: vec(layout.pelvisA.x + stepDistA, groundY), L: vec(layout.pelvisA.x - stepDistA * 0.2, groundY) };
+  const ankleB = stepPhase === "R"
+    ? { R: vec(layout.pelvisB.x + stepDistB, groundY), L: vec(layout.pelvisB.x - stepDistB * 0.2, groundY) }
+    : { L: vec(layout.pelvisB.x - stepDistB, groundY), R: vec(layout.pelvisB.x + stepDistB * 0.2, groundY) };
+
+  const midX = (layout.pelvisA.x + layout.pelvisB.x) / 2 + jitter(rng, 8);
+  const midY = Math.min(layout.pelvisA.y - pA.torsoLen * 0.45, layout.pelvisB.y - pB.torsoLen * 0.45) + jitter(rng, 6);
+  const wristA_R = vec(midX - 8, midY);
+  const wristB_L = vec(midX + 8, midY);
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA + rng.range(-8, 8) * DEG,
+      height: heightA,
+      wristTargets: { L: vec(layout.pelvisA.x - pA.shoulderHalf * 0.6, layout.pelvisA.y - pA.torsoLen * 0.1), R: wristA_R },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    B: {
+      pelvis: layout.pelvisB,
+      facingAngle: layout.facingB + rng.range(-8, 8) * DEG,
+      height: heightB,
+      wristTargets: { L: wristB_L, R: vec(layout.pelvisB.x + pB.shoulderHalf * 0.6, layout.pelvisB.y - pB.torsoLen * 0.1) },
+      ankleTargets: ankleB,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    prompt: "Walking together, holding hands, natural stride and relaxed posture",
+  };
+}
+
+function genDance(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness: Math.max(closeness, 0.6), heightA, heightB, facingMode: "toward", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  const handHoldY = Math.min(layout.pelvisA.y - pA.torsoLen * 0.7, layout.pelvisB.y - pB.torsoLen * 0.7);
+  const handHoldX = (layout.pelvisA.x + layout.pelvisB.x) / 2;
+  const wristA_R = vec(handHoldX - 8, handHoldY);
+  const wristB_L = vec(handHoldX + 8, handHoldY);
+
+  const wristA_L = vec(layout.pelvisB.x - pB.shoulderHalf * 0.4, layout.pelvisB.y - pB.torsoLen * 0.6);
+  const wristB_R = vec(layout.pelvisA.x + pA.shoulderHalf * 0.4, layout.pelvisA.y - pA.torsoLen * 0.6);
+
+  const ankleA = { L: vec(layout.pelvisA.x - 10, groundY), R: vec(layout.pelvisA.x + 14, groundY) };
+  const ankleB = { R: vec(layout.pelvisB.x + 10, groundY), L: vec(layout.pelvisB.x - 14, groundY) };
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA + rng.range(-12, -4) * DEG,
+      height: heightA,
+      wristTargets: { L: wristA_L, R: wristA_R },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    B: {
+      pelvis: layout.pelvisB,
+      facingAngle: layout.facingB + rng.range(4, 12) * DEG,
+      height: heightB,
+      wristTargets: { L: wristB_L, R: wristB_R },
+      ankleTargets: ankleB,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    prompt: "Partner dance frame, one hand joined high, other at shoulder/back",
+  };
+}
+
+function genPiggyback(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness: Math.max(closeness, 0.8), heightA, heightB, facingMode: "same", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  // B on A's back
+  const pelvisB = vec(layout.pelvisA.x, layout.pelvisA.y - pA.torsoLen * 0.7);
+  const wristB_L = vec(layout.pelvisA.x - pA.shoulderHalf * 0.6, layout.pelvisA.y - pA.torsoLen * 0.6);
+  const wristB_R = vec(layout.pelvisA.x + pA.shoulderHalf * 0.6, layout.pelvisA.y - pA.torsoLen * 0.6);
+  const ankleB_L = vec(layout.pelvisA.x - pA.hipHalf * 0.2 - 10, layout.pelvisA.y + pA.thigh * 0.2);
+  const ankleB_R = vec(layout.pelvisA.x + pA.hipHalf * 0.2 + 10, layout.pelvisA.y + pA.thigh * 0.2);
+
+  const ankleA = { L: vec(layout.pelvisA.x - 12, groundY), R: vec(layout.pelvisA.x + 12, groundY) };
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA,
+      height: heightA,
+      wristTargets: { L: vec(layout.pelvisA.x - 6, layout.pelvisA.y - pA.torsoLen * 0.2), R: vec(layout.pelvisA.x + 6, layout.pelvisA.y - pA.torsoLen * 0.2) },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    B: {
+      pelvis: pelvisB,
+      facingAngle: layout.facingA,
+      height: heightB * 0.95,
+      wristTargets: { L: wristB_L, R: wristB_R },
+      ankleTargets: { L: ankleB_L, R: ankleB_R },
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, 1) , R: vec(0, 1) }, // knees forward (downwards in canvas)
+    },
+    prompt: "Piggyback ride, arms around shoulders, legs wrapped, playful pose",
+  };
+}
+
+function genLift(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness: Math.max(closeness, 0.7), heightA, heightB, facingMode: "toward", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  const centerX = (layout.pelvisA.x + layout.pelvisB.x) / 2;
+  const pelvisB = vec(centerX + jitter(rng, 6), layout.pelvisA.y - pA.torsoLen * 0.5);
+  const ankleB_L = vec(pelvisB.x - pB.hipHalf, pelvisB.y + pB.thigh * 0.6);
+  const ankleB_R = vec(pelvisB.x + pB.hipHalf, pelvisB.y + pB.thigh * 0.6);
+
+  const wristA_L = vec(centerX - 12, pelvisB.y);
+  const wristA_R = vec(centerX + 12, pelvisB.y);
+
+  const ankleA = { L: vec(layout.pelvisA.x - 10, groundY), R: vec(layout.pelvisA.x + 10, groundY) };
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA,
+      height: heightA,
+      wristTargets: { L: wristA_L, R: wristA_R },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    B: {
+      pelvis: pelvisB,
+      facingAngle: layout.facingB,
+      height: heightB * 0.95,
+      wristTargets: { L: vec(pelvisB.x - 20, pelvisB.y - 30), R: vec(pelvisB.x + 20, pelvisB.y - 30) },
+      ankleTargets: { L: ankleB_L, R: ankleB_R },
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, 1), R: vec(0, 1) },
+    },
+    prompt: "Partner lift, one person held mid-air in arms, joyful",
+  };
+}
+
+function genSitting(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness: Math.max(closeness, 0.7), heightA, heightB, facingMode: "toward", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  // Lower ground reference to simulate bench
+  const benchY = groundY - Math.min(pA.shin, pB.shin) - Math.min(pA.thigh, pB.thigh) + 16;
+  const pelvisAY = benchY - 6; const pelvisBY = benchY - 6;
+
+  const ankleA = { L: vec(layout.pelvisA.x - 20, groundY), R: vec(layout.pelvisA.x + 20, groundY) };
+  const ankleB = { L: vec(layout.pelvisB.x - 20, groundY), R: vec(layout.pelvisB.x + 20, groundY) };
+
+  const wristA_L = vec(layout.pelvisB.x - pB.shoulderHalf * 0.5, pelvisBY - pB.torsoLen * 0.6);
+  const wristA_R = vec(layout.pelvisB.x + pB.shoulderHalf * 0.2, pelvisBY - pB.torsoLen * 0.3);
+  const wristB_L = vec(layout.pelvisA.x - pA.shoulderHalf * 0.2, pelvisAY - pA.torsoLen * 0.3);
+  const wristB_R = vec(layout.pelvisA.x + pA.shoulderHalf * 0.5, pelvisAY - pA.torsoLen * 0.6);
+
+  return {
+    A: {
+      pelvis: vec(layout.pelvisA.x, pelvisAY),
+      facingAngle: layout.facingA,
+      height: heightA * 0.97,
+      wristTargets: { L: wristA_L, R: wristA_R },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, 1), R: vec(0, 1) },
+    },
+    B: {
+      pelvis: vec(layout.pelvisB.x, pelvisBY),
+      facingAngle: layout.facingB,
+      height: heightB,
+      wristTargets: { L: wristB_L, R: wristB_R },
+      ankleTargets: ankleB,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, 1), R: vec(0, 1) },
+    },
+    prompt: "Sitting close, gentle cuddle, arms around, relaxed legs",
+  };
+}
+
+function genSelfie(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness: Math.max(closeness, 0.7), heightA, heightB, facingMode: "same", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  const armUpY = Math.min(layout.pelvisA.y - pA.torsoLen * 0.9, layout.pelvisB.y - pB.torsoLen * 0.9) - 10;
+  const armUpX = (layout.pelvisA.x + layout.pelvisB.x) / 2 + 18;
+  const wristA_R = vec(armUpX, armUpY); // phone hand up
+
+  const wristA_L = vec(layout.pelvisB.x - pB.shoulderHalf * 0.5, layout.pelvisB.y - pB.torsoLen * 0.4);
+  const wristB_R = vec(layout.pelvisA.x + pA.shoulderHalf * 0.5, layout.pelvisA.y - pA.torsoLen * 0.4);
+
+  const ankleA = { L: vec(layout.pelvisA.x - 8, groundY), R: vec(layout.pelvisA.x + 16, groundY) };
+  const ankleB = { R: vec(layout.pelvisB.x + 8, groundY), L: vec(layout.pelvisB.x - 16, groundY) };
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA,
+      height: heightA,
+      wristTargets: { L: wristA_L, R: wristA_R },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(1, 0), R: vec(-1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+      headTilt: rng.range(-0.15, 0.15),
+    },
+    B: {
+      pelvis: layout.pelvisB,
+      facingAngle: layout.facingB,
+      height: heightB,
+      wristTargets: { L: vec(layout.pelvisB.x - 6, layout.pelvisB.y - pB.torsoLen * 0.15), R: wristB_R },
+      ankleTargets: ankleB,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+      headTilt: rng.range(-0.15, 0.15),
+    },
+    prompt: "Taking a selfie together, one arm raised holding phone, heads close",
+  };
+}
+
+function genBackToBack(rng, opts) {
+  const { closeness, heightA, heightB, groundY } = opts;
+  const layout = pairLayout(rng, { closeness: Math.min(closeness, 0.6), heightA, heightB, facingMode: "away", groundY });
+  const pA = proportionsForHeight(heightA);
+  const pB = proportionsForHeight(heightB);
+
+  const ankleA = { L: vec(layout.pelvisA.x - 8, groundY), R: vec(layout.pelvisA.x + 8, groundY) };
+  const ankleB = { L: vec(layout.pelvisB.x - 8, groundY), R: vec(layout.pelvisB.x + 8, groundY) };
+
+  return {
+    A: {
+      pelvis: layout.pelvisA,
+      facingAngle: layout.facingA,
+      height: heightA,
+      wristTargets: { L: vec(layout.pelvisA.x - pA.shoulderHalf * 0.8, layout.pelvisA.y - pA.torsoLen * 0.1), R: vec(layout.pelvisA.x + pA.shoulderHalf * 0.2, layout.pelvisA.y - pA.torsoLen * 0.6) },
+      ankleTargets: ankleA,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    B: {
+      pelvis: layout.pelvisB,
+      facingAngle: layout.facingB,
+      height: heightB,
+      wristTargets: { L: vec(layout.pelvisB.x - pB.shoulderHalf * 0.2, layout.pelvisB.y - pB.torsoLen * 0.6), R: vec(layout.pelvisB.x + pB.shoulderHalf * 0.8, layout.pelvisB.y - pB.torsoLen * 0.1) },
+      ankleTargets: ankleB,
+      elbowHints: { L: vec(-1, 0), R: vec(1, 0) },
+      kneeHints: { L: vec(0, -1), R: vec(0, -1) },
+    },
+    prompt: "Back-to-back stance, casual arms, confident vibe",
+  };
+}
+
+const GENERATORS = {
+  hold_hands: genHoldHands,
+  hug: genHug,
+  walk: genWalk,
+  dance: genDance,
+  piggyback: genPiggyback,
+  lift: genLift,
+  sitting: genSitting,
+  selfie: genSelfie,
+  back_to_back: genBackToBack,
+};
+
+// ---------- Rendering ----------
+function fitAndRender(ctx, state) {
+  const { canvas } = ctx;
+  const { pose, ui } = state;
+  if (!pose) return;
+
+  // Resize canvas to CSS size for crisp rendering
+  const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.floor(rect.width * dpr);
+  const h = Math.floor(rect.height * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
   }
+
+  const ctx2d = canvas.getContext('2d');
+  ctx2d.setTransform(1,0,0,1,0,0);
+  ctx2d.clearRect(0,0,canvas.width,canvas.height);
+
+  // Background and ground
+  ctx2d.fillStyle = '#0a0d14';
+  ctx2d.fillRect(0,0,canvas.width,canvas.height);
+
+  // Compute transform
+  const cx = canvas.width / 2;
+  const cy = canvas.height * 0.64;
+  ctx2d.translate(cx, cy);
+  ctx2d.rotate(ui.rotation * DEG);
+  const baseScale = (canvas.height / 900) * (ui.scale / 100);
+  ctx2d.scale(baseScale, baseScale);
+
+  // Ground
+  ctx2d.strokeStyle = '#0e1523';
+  ctx2d.lineWidth = 2;
+  ctx2d.beginPath();
+  ctx2d.moveTo(-2000, 0);
+  ctx2d.lineTo(2000, 0);
+  ctx2d.stroke();
+
+  // Draw both people
+  drawPerson(ctx2d, pose.personA, { color: '#7aa2ff', joint: '#a8c1ff' }, ui);
+  drawPerson(ctx2d, pose.personB, { color: '#ff86b3', joint: '#ffc1d6' }, ui);
+
+  // Title text
+  ctx2d.setTransform(1,0,0,1,0,0);
+  ctx2d.font = `${Math.round(12 * dpr)}px ui-sans-serif, system-ui`;
+  ctx2d.fillStyle = '#9aa7b1';
+  ctx2d.textAlign = 'left';
+  ctx2d.fillText(`${pose.categoryLabel} • seed: ${pose.seed}`, 14 * dpr, 22 * dpr);
 }
 
-/**
- * Apply interaction constraints between two skeletons.
- */
-function applyInteraction(pair, proportionsA, proportionsB, opts, rng) {
-  const { interaction, closeness } = opts;
-  const A = pair.A, B = pair.B;
+function drawPerson(ctx, person, palette, ui) {
+  const { showBones, showJoints, showLabels, thickStyle } = ui;
+  const joints = person.joints;
 
-  function setPoint(skel, key, p) { skel.set(key, p); }
+  // Transform world so ground is y=0 and up is -y already in our world
+  ctx.save();
+  ctx.translate(0, 0); // world origin already set by caller
 
-  const hipA = A.get("hip");
-  const hipB = B.get("hip");
-  const neckA = A.get("neck");
-  const neckB = B.get("neck");
-
-  const midHip = mul(add(hipA, hipB), 0.5);
-
-  const armLenA = proportionsA.upperArm + proportionsA.forearm;
-  const armLenB = proportionsB.upperArm + proportionsB.forearm;
-
-  const placeHandsTogether = (heightFactor = 0.0) => {
-    const y = Math.min(neckA.y, neckB.y) + heightFactor * (Math.max(hipA.y, hipB.y) - Math.min(neckA.y, neckB.y));
-    const handMid = vec(midHip.x, y);
-    const wristAL = add(handMid, vec(-closeness * 0.02, 0));
-    const wristBR = add(handMid, vec(+closeness * 0.02, 0));
-    setPoint(A, "wristR", wristAL); // encourage cross to mid
-    setPoint(B, "wristL", wristBR);
-    // Solve elbows
-    const preferUp = true;
-    const elbowA = solveHingeJoint(A.get("shoulderR"), A.get("wristR"), proportionsA.upperArm, proportionsA.forearm, preferUp);
-    const elbowB = solveHingeJoint(B.get("shoulderL"), B.get("wristL"), proportionsB.upperArm, proportionsB.forearm, preferUp);
-    setPoint(A, "elbowR", elbowA);
-    setPoint(B, "elbowL", elbowB);
-  };
-
-  const wrapHug = () => {
-    // Bring hips and necks close
-    const targetDx = clamp(0.16 - closeness * 0.10, 0.06, 0.18);
-    const targetMidX = midHip.x;
-    const hipYOffset = -0.02;
-    const newHipA = vec(targetMidX - targetDx / 2, Math.max(hipA.y, hipB.y) + hipYOffset);
-    const newHipB = vec(targetMidX + targetDx / 2, Math.max(hipA.y, hipB.y) + hipYOffset);
-    const dxA = sub(newHipA, hipA);
-    const dxB = sub(newHipB, hipB);
-    for (const k of KEYPOINTS) A.set(k, add(A.get(k), dxA));
-    for (const k of KEYPOINTS) B.set(k, add(B.get(k), dxB));
-
-    // Arms around back: A right to B back, B left to A back
-    const backA = add(B.get("shoulderR"), vec(-0.04, 0.02));
-    const backB = add(A.get("shoulderL"), vec(0.04, 0.02));
-
-    setPoint(A, "wristR", backA);
-    setPoint(B, "wristL", backB);
-
-    const elbowAR = solveHingeJoint(A.get("shoulderR"), A.get("wristR"), proportionsA.upperArm, proportionsA.forearm, false);
-    const elbowBL = solveHingeJoint(B.get("shoulderL"), B.get("wristL"), proportionsB.upperArm, proportionsB.forearm, false);
-    setPoint(A, "elbowR", elbowAR);
-    setPoint(B, "elbowL", elbowBL);
-
-    // Optional other hands gentle
-    const chestMid = mul(add(A.get("neck"), B.get("neck")), 0.5);
-    const handMid = add(chestMid, vec(0, 0.06));
-    setPoint(A, "wristL", add(handMid, vec(-0.05, 0)));
-    setPoint(B, "wristR", add(handMid, vec(+0.05, 0)));
-    const elbowAL = solveHingeJoint(A.get("shoulderL"), A.get("wristL"), proportionsA.upperArm, proportionsA.forearm, true);
-    const elbowBR = solveHingeJoint(B.get("shoulderR"), B.get("wristR"), proportionsB.upperArm, proportionsB.forearm, true);
-    setPoint(A, "elbowL", elbowAL);
-    setPoint(B, "elbowR", elbowBR);
-  };
-
-  const backToBack = () => {
-    const separation = clamp(0.22 - closeness * 0.12, 0.12, 0.28);
-    const shift = separation / 2;
-    const dxA = vec(-shift, 0);
-    const dxB = vec(+shift, 0);
-    for (const k of KEYPOINTS) A.set(k, add(A.get(k), dxA));
-    for (const k of KEYPOINTS) B.set(k, add(B.get(k), dxB));
-
-    // Arms relaxed, maybe crossed
-    if (rng() < 0.5) {
-      // Cross arms on chest
-      const chestA = add(A.get("neck"), vec(0, 0.06));
-      const chestB = add(B.get("neck"), vec(0, 0.06));
-      setPoint(A, "wristL", add(chestA, vec(-0.05, 0)));
-      setPoint(A, "wristR", add(chestA, vec(+0.05, 0)));
-      setPoint(B, "wristL", add(chestB, vec(-0.05, 0)));
-      setPoint(B, "wristR", add(chestB, vec(+0.05, 0)));
-    } else {
-      // Hands at sides
-      setPoint(A, "wristL", add(A.get("hipL"), vec(0, proportionsA.lowerLeg * 0.2)));
-      setPoint(A, "wristR", add(A.get("hipR"), vec(0, proportionsA.lowerLeg * 0.2)));
-      setPoint(B, "wristL", add(B.get("hipL"), vec(0, proportionsB.lowerLeg * 0.2)));
-      setPoint(B, "wristR", add(B.get("hipR"), vec(0, proportionsB.lowerLeg * 0.2)));
+  // Optional thicker silhouette style
+  if (thickStyle) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = palette.color;
+    ctx.globalAlpha = 0.24;
+    ctx.lineWidth = 22;
+    for (const [a, b] of BONES) {
+      const p = joints[a], q = joints[b];
+      ctx.beginPath();
+      ctx.moveTo(p.x, -(p.y));
+      ctx.lineTo(q.x, -(q.y));
+      ctx.stroke();
     }
-  };
+    ctx.globalAlpha = 1;
+  }
 
-  const foreheadTouch = () => {
-    const headMid = mul(add(A.get("head"), B.get("head")), 0.5);
-    const dx = clamp(0.12 - closeness * 0.1, 0.03, 0.12);
-    const newHeadA = add(headMid, vec(-dx / 2, 0));
-    const newHeadB = add(headMid, vec(+dx / 2, 0));
+  if (showBones) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = palette.color;
+    ctx.lineWidth = 4;
+    for (const [a, b] of BONES) {
+      const p = joints[a], q = joints[b];
+      ctx.beginPath();
+      ctx.moveTo(p.x, -(p.y));
+      ctx.lineTo(q.x, -(q.y));
+      ctx.stroke();
+    }
+  }
 
-    const dA = sub(newHeadA, A.get("head"));
-    const dB = sub(newHeadB, B.get("head"));
-    for (const k of KEYPOINTS) A.set(k, add(A.get(k), dA));
-    for (const k of KEYPOINTS) B.set(k, add(B.get(k), dB));
+  if (showJoints) {
+    ctx.fillStyle = palette.joint;
+    for (const k of JOINTS) {
+      const p = joints[k]; if (!p) continue;
+      ctx.beginPath();
+      ctx.arc(p.x, -(p.y), 4, 0, TAU);
+      ctx.fill();
+    }
+  }
 
-    // Hands lightly together
-    placeHandsTogether(0.25);
-  };
+  if (showLabels) {
+    ctx.fillStyle = '#9aa7b1';
+    ctx.font = '12px ui-sans-serif, system-ui';
+    ctx.textAlign = 'left';
+    for (const k of ["head","wristL","wristR","ankleL","ankleR"]) {
+      const p = joints[k]; if (!p) continue;
+      ctx.fillText(k, p.x + 6, -(p.y) - 6);
+    }
+  }
 
-  const danceHold = () => {
-    // One hand hold up, other at partner's shoulder/waist
-    const mid = midHip;
-    const above = add(mid, vec(0, -Math.min(proportionsA.torsoLength, proportionsB.torsoLength) * 0.6));
-    setPoint(A, "wristR", add(above, vec(-0.02, 0)));
-    setPoint(B, "wristL", add(above, vec(+0.02, 0)));
-    const elbowAR = solveHingeJoint(A.get("shoulderR"), A.get("wristR"), proportionsA.upperArm, proportionsA.forearm, true);
-    const elbowBL = solveHingeJoint(B.get("shoulderL"), B.get("wristL"), proportionsB.upperArm, proportionsB.forearm, true);
-    setPoint(A, "elbowR", elbowAR);
-    setPoint(B, "elbowL", elbowBL);
-
-    // Other hands at shoulder/waist
-    setPoint(A, "wristL", add(B.get("hip"), vec(0, -0.02)));
-    setPoint(B, "wristR", add(A.get("shoulderL"), vec(0.02, 0)));
-    const elbowAL = solveHingeJoint(A.get("shoulderL"), A.get("wristL"), proportionsA.upperArm, proportionsA.forearm, false);
-    const elbowBR = solveHingeJoint(B.get("shoulderR"), B.get("wristR"), proportionsB.upperArm, proportionsB.forearm, false);
-    setPoint(A, "elbowL", elbowAL);
-    setPoint(B, "elbowR", elbowBR);
-  };
-
-  const holdingHands = () => placeHandsTogether(0.4);
-
-  const highFive = () => {
-    const above = add(midHip, vec(0, -Math.min(proportionsA.torsoLength, proportionsB.torsoLength) * 0.9));
-    setPoint(A, "wristR", add(above, vec(-0.01, 0)));
-    setPoint(B, "wristL", add(above, vec(+0.01, 0)));
-    const elbowAR = solveHingeJoint(A.get("shoulderR"), A.get("wristR"), proportionsA.upperArm, proportionsA.forearm, true);
-    const elbowBL = solveHingeJoint(B.get("shoulderL"), B.get("wristL"), proportionsB.upperArm, proportionsB.forearm, true);
-    setPoint(A, "elbowR", elbowAR);
-    setPoint(B, "elbowL", elbowBL);
-
-    // Other hands down
-    setPoint(A, "wristL", add(A.get("hipL"), vec(0, proportionsA.lowerLeg * 0.2)));
-    setPoint(B, "wristR", add(B.get("hipR"), vec(0, proportionsB.lowerLeg * 0.2)));
-  };
-
-  const walkingTogether = () => {
-    // Slight forward step opposite legs
-    const step = 0.12 + closeness * 0.06;
-    A.set("kneeL", add(A.get("hipL"), vec(0, proportionsA.upperLeg - step)));
-    A.set("ankleL", add(A.get("kneeL"), vec(0, proportionsA.lowerLeg - step)));
-    B.set("kneeR", add(B.get("hipR"), vec(0, proportionsB.upperLeg - step)));
-    B.set("ankleR", add(B.get("kneeR"), vec(0, proportionsB.lowerLeg - step)));
-    placeHandsTogether(0.45);
-  };
-
-  const seatedSideBySide = () => {
-    // Drop hips, bend knees sharply, feet forward a bit
-    const dropA = vec(0, -proportionsA.upperLeg * 0.4);
-    const dropB = vec(0, -proportionsB.upperLeg * 0.4);
-    for (const k of KEYPOINTS) A.set(k, add(A.get(k), dropA));
-    for (const k of KEYPOINTS) B.set(k, add(B.get(k), dropB));
-
-    const kneeFoldA = add(A.get("hipL"), vec(0, proportionsA.upperLeg * 0.7));
-    const kneeFoldB = add(B.get("hipR"), vec(0, proportionsB.upperLeg * 0.7));
-    A.set("kneeL", kneeFoldA); A.set("kneeR", add(A.get("hipR"), vec(0, proportionsA.upperLeg * 0.7)));
-    B.set("kneeL", add(B.get("hipL"), vec(0, proportionsB.upperLeg * 0.7))); B.set("kneeR", kneeFoldB);
-    A.set("ankleL", add(A.get("kneeL"), vec(proportionsA.lowerLeg * 0.3, proportionsA.lowerLeg * 0.8)));
-    A.set("ankleR", add(A.get("kneeR"), vec(-proportionsA.lowerLeg * 0.3, proportionsA.lowerLeg * 0.8)));
-    B.set("ankleL", add(B.get("kneeL"), vec(proportionsB.lowerLeg * 0.3, proportionsB.lowerLeg * 0.8)));
-    B.set("ankleR", add(B.get("kneeR"), vec(-proportionsB.lowerLeg * 0.3, proportionsB.lowerLeg * 0.8)));
-
-    placeHandsTogether(0.5);
-  };
-
-  const liftCarry = () => {
-    // B lifts A: A hip and ankles higher, B arms to hold waist
-    const raise = Math.max(0.18, 0.24 - (1 - closeness) * 0.1);
-    const offsetA = vec(0, -raise);
-    for (const k of KEYPOINTS) A.set(k, add(A.get(k), offsetA));
-
-    const waistA = add(A.get("hip"), vec(0, -0.02));
-    setPoint(B, "wristL", add(waistA, vec(-0.04, 0)));
-    setPoint(B, "wristR", add(waistA, vec(+0.04, 0)));
-    const elbowBL = solveHingeJoint(B.get("shoulderL"), B.get("wristL"), proportionsB.upperArm, proportionsB.forearm, false);
-    const elbowBR = solveHingeJoint(B.get("shoulderR"), B.get("wristR"), proportionsB.upperArm, proportionsB.forearm, false);
-    setPoint(B, "elbowL", elbowBL);
-    setPoint(B, "elbowR", elbowBR);
-  };
-
-  const piggyback = () => {
-    // A on B's back: move A up and back
-    const raise = 0.22 + closeness * 0.06;
-    const offsetA = vec(0, -raise);
-    for (const k of KEYPOINTS) A.set(k, add(A.get(k), offsetA));
-
-    // A arms around B shoulders
-    setPoint(A, "wristL", add(B.get("shoulderL"), vec(-0.02, 0)));
-    setPoint(A, "wristR", add(B.get("shoulderR"), vec(+0.02, 0)));
-    const elbowAL = solveHingeJoint(A.get("shoulderL"), A.get("wristL"), proportionsA.upperArm, proportionsA.forearm, false);
-    const elbowAR = solveHingeJoint(A.get("shoulderR"), A.get("wristR"), proportionsA.upperArm, proportionsA.forearm, false);
-    setPoint(A, "elbowL", elbowAL);
-    setPoint(A, "elbowR", elbowAR);
-  };
-
-  const map = {
-    holdingHands,
-    wrapHug,
-    backToBack,
-    foreheadTouch,
-    danceHold,
-    highFive,
-    walkingTogether,
-    seatedSideBySide,
-    liftCarry,
-    piggyback,
-  };
-
-  const fn = map[interaction];
-  if (fn) fn();
+  ctx.restore();
 }
 
-/**
- * Generate a pair of skeletons given options
- */
-function generatePose(options) {
-  const {
-    seedString,
-    heightDifference, // B taller if positive
-    closeness, // 0-1
-    complexity, // 0-1
+// ---------- State, UI, and Orchestration ----------
+const categorySelect = document.getElementById('categorySelect');
+const seedInput = document.getElementById('seedInput');
+const randomizeBtn = document.getElementById('randomizeBtn');
+const generateBtn = document.getElementById('generateBtn');
+const variationSlider = document.getElementById('variationSlider');
+const closenessSlider = document.getElementById('closenessSlider');
+const heightDiffSlider = document.getElementById('heightDiffSlider');
+const rotationSlider = document.getElementById('rotationSlider');
+const scaleSlider = document.getElementById('scaleSlider');
+const showBones = document.getElementById('showBones');
+const showJoints = document.getElementById('showJoints');
+const showLabels = document.getElementById('showLabels');
+const thickStyle = document.getElementById('thickStyle');
+const mirrorB = document.getElementById('mirrorB');
+const exportPngBtn = document.getElementById('exportPngBtn');
+const exportJsonBtn = document.getElementById('exportJsonBtn');
+const copyPromptBtn = document.getElementById('copyPromptBtn');
+const statusText = document.getElementById('statusText');
+const canvas = document.getElementById('viewport');
+
+const state = {
+  pose: null,
+  ui: {
+    variation: 50,
+    closeness: 70,
+    heightDiffPct: 0,
+    rotation: 0,
+    scale: 100,
+    showBones: true,
+    showJoints: true,
+    showLabels: false,
+    thickStyle: false,
+    mirrorB: false,
+  },
+};
+
+function initUI() {
+  // Populate categories
+  categorySelect.innerHTML = '';
+  for (const c of CATEGORY_DEFS) {
+    const opt = document.createElement('option');
+    opt.value = c.id; opt.textContent = c.label;
+    categorySelect.appendChild(opt);
+  }
+  categorySelect.value = 'random';
+
+  // Seed default
+  seedInput.value = friendlyRandomSeed();
+
+  // Slider outputs
+  const bindSlider = (slider, out, fmt = (v)=>v) => {
+    const update = () => { out.textContent = fmt(slider.value); onUIChange(); };
+    slider.addEventListener('input', update);
+    update();
+  };
+  bindSlider(variationSlider, document.getElementById('variationValue'));
+  bindSlider(closenessSlider, document.getElementById('closenessValue'));
+  bindSlider(heightDiffSlider, document.getElementById('heightDiffValue'));
+  bindSlider(rotationSlider, document.getElementById('rotationValue'));
+  bindSlider(scaleSlider, document.getElementById('scaleValue'));
+
+  // Toggles
+  const toggles = [showBones, showJoints, showLabels, thickStyle, mirrorB];
+  for (const t of toggles) t.addEventListener('change', onUIChange);
+  categorySelect.addEventListener('change', regenerate);
+
+  // Buttons
+  randomizeBtn.addEventListener('click', () => { seedInput.value = friendlyRandomSeed(); regenerate(); });
+  generateBtn.addEventListener('click', regenerate);
+  exportPngBtn.addEventListener('click', exportPng);
+  exportJsonBtn.addEventListener('click', exportJson);
+  copyPromptBtn.addEventListener('click', copyPrompt);
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) return;
+    if (e.key === 'g' || e.key === 'G') { e.preventDefault(); regenerate(); }
+    if (e.key === 'r' || e.key === 'R') { e.preventDefault(); seedInput.value = friendlyRandomSeed(); regenerate(); }
+    if (e.key === 's' || e.key === 'S') { e.preventDefault(); exportPng(); }
+    if (e.key === 'j' || e.key === 'J') { e.preventDefault(); exportJson(); }
+  });
+
+  // Resize/render
+  const resize = () => fitAndRender(canvas, state);
+  window.addEventListener('resize', resize);
+}
+
+function onUIChange() {
+  state.ui.variation = Number(variationSlider.value);
+  state.ui.closeness = Number(closenessSlider.value);
+  state.ui.heightDiffPct = Number(heightDiffSlider.value);
+  state.ui.rotation = Number(rotationSlider.value);
+  state.ui.scale = Number(scaleSlider.value);
+  state.ui.showBones = showBones.checked;
+  state.ui.showJoints = showJoints.checked;
+  state.ui.showLabels = showLabels.checked;
+  state.ui.thickStyle = thickStyle.checked;
+  state.ui.mirrorB = mirrorB.checked;
+  if (state.pose) fitAndRender(canvas, state);
+}
+
+function regenerate() {
+  onUIChange();
+  const baseSeed = `${seedInput.value.trim() || 'default'}|${categorySelect.value}|v${state.ui.variation}`;
+  const rng = createRng(baseSeed);
+
+  const heightA = 360; // world units
+  const heightB = Math.round(heightA * (1 + state.ui.heightDiffPct / 100));
+  const closeness01 = clamp(state.ui.closeness / 100, 0, 1);
+
+  const groundY = 0; // world ground at y=0 (we flip y on render)
+  const opts = { closeness: closeness01, heightA, heightB, groundY };
+
+  let category = categorySelect.value;
+  if (category === 'random') {
+    const keys = Object.keys(GENERATORS);
+    category = rng.choose(keys);
+  }
+
+  const gen = GENERATORS[category];
+  const base = gen(rng, opts);
+
+  // Optional mirroring of partner B across pair center
+  let A = buildSkeleton(base.A);
+  let Bparams = base.B;
+  if (state.ui.mirrorB) {
+    const cx = (base.A.pelvis.x + base.B.pelvis.x) / 2;
+    const mirrorX = (x) => cx - (x - cx);
+    const mirrorPoint = (p) => vec(mirrorX(p.x), p.y);
+    Bparams = {
+      ...base.B,
+      pelvis: mirrorPoint(base.B.pelvis),
+      facingAngle: -base.B.facingAngle,
+      wristTargets: { L: mirrorPoint(base.B.wristTargets.L), R: mirrorPoint(base.B.wristTargets.R) },
+      ankleTargets: { L: mirrorPoint(base.B.ankleTargets.L), R: mirrorPoint(base.B.ankleTargets.R) },
+      elbowHints: { L: vec(-base.B.elbowHints.L.x, base.B.elbowHints.L.y), R: vec(-base.B.elbowHints.R.x, base.B.elbowHints.R.y) },
+      kneeHints: { L: vec(-base.B.kneeHints.L.x, base.B.kneeHints.L.y), R: vec(-base.B.kneeHints.R.x, base.B.kneeHints.R.y) },
+    };
+  }
+  let B = buildSkeleton(Bparams);
+
+  const pose = {
+    seed: seedInput.value.trim(),
     category,
-    mirror,
-    swap,
-  } = options;
-
-  const rng = createSeededRng(seedString);
-
-  const chooseInteraction = () => {
-    const poolAny = ["holdingHands", "wrapHug", "backToBack", "foreheadTouch", "danceHold", "highFive", "walkingTogether"];
-    const poolBy = {
-      romantic: ["wrapHug", "foreheadTouch", "holdingHands", "danceHold"],
-      casual: ["holdingHands", "walkingTogether", "backToBack"],
-      dynamic: ["highFive", "walkingTogether", "danceHold"],
-      dance: ["danceHold", "holdingHands"],
-      seated: ["seatedSideBySide", "holdingHands"],
-      action: ["liftCarry", "piggyback", "walkingTogether"],
-    };
-    const pool = category === "any" ? poolAny : (poolBy[category] || poolAny);
-    return randomChoice(rng, pool);
+    categoryLabel: CATEGORY_DEFS.find(c => c.id === category)?.label || category,
+    personA: A,
+    personB: B,
+    prompt: base.prompt,
   };
 
-  const interaction = chooseInteraction();
-
-  // Canvas units: coordinates in [0, 1] relative to height; later scaled
-  const baseHipY = 0.72; // near lower canvas
-  const baseHipX = 0.5;
-
-  const personAScale = 1.0 - clamp(heightDifference, -0.35, 0.35) * 0.5;
-  const personBScale = 1.0 + clamp(heightDifference, -0.35, 0.35) * 0.5;
-
-  const proportionsA = createDefaultProportions(personAScale);
-  const proportionsB = createDefaultProportions(personBScale);
-
-  const minGap = 0.08;
-  const maxApproach = 0.24;
-  const gap = clamp(maxApproach - closeness * 0.22, minGap, 0.32);
-  const hipAX = baseHipX - gap / 2;
-  const hipBX = baseHipX + gap / 2;
-
-  const facingA = 1;
-  const facingB = -1;
-
-  const hipA = vec(hipAX, baseHipY);
-  const hipB = vec(hipBX, baseHipY);
-
-  const A = buildNeutralSkeleton(proportionsA, hipA, facingA, complexity, rng);
-  const B = buildNeutralSkeleton(proportionsB, hipB, facingB, complexity, rng);
-
-  // Apply interaction constraints
-  applyInteraction({ A, B }, proportionsA, proportionsB, { interaction, closeness }, rng);
-
-  // Align to ground line near bottom
-  alignToGround(A, baseHipY + proportionsA.upperLeg + proportionsA.lowerLeg);
-  alignToGround(B, baseHipY + proportionsB.upperLeg + proportionsB.lowerLeg);
-
-  // Mirror/swap
-  let left = A, right = B;
-  if (swap) { left = B; right = A; }
-
-  if (mirror) {
-    const cx = baseHipX;
-    function mirrorSkel(skel) {
-      for (const [k, p] of skel) {
-        const mirrored = vec(2 * cx - p.x, p.y);
-        skel.set(k, mirrored);
-      }
-      // swap left/right labels approximately
-      const pairs = [["shoulderL","shoulderR"],["elbowL","elbowR"],["wristL","wristR"],["hipL","hipR"],["kneeL","kneeR"],["ankleL","ankleR"]];
-      for (const [a,b] of pairs) {
-        const tmp = skel.get(a); skel.set(a, skel.get(b)); skel.set(b, tmp);
-      }
-    }
-    mirrorSkel(A); mirrorSkel(B);
-  }
-
-  return { A, B, proportionsA, proportionsB, interaction };
+  state.pose = pose;
+  fitAndRender(canvas, state);
+  statusText.textContent = `${pose.categoryLabel} • seed: ${pose.seed}`;
 }
 
-/**
- * Prompt description for export
- */
-function describePose(meta, options) {
-  const { interaction } = meta;
-  const { heightDifference, closeness, category } = options;
-  const closenessWord = closeness > 0.75 ? "very close" : (closeness > 0.45 ? "close" : (closeness > 0.2 ? "medium distance" : "far apart"));
-  const heightWord = heightDifference > 0.2 ? "right is taller" : (heightDifference < -0.2 ? "left is taller" : "similar height");
-  const cat = category === "any" ? "" : `${category} style`;
-  return `Two people, ${cat} ${interaction} pose, ${closenessWord}, ${heightWord}, full body, natural proportions, dynamic composition, soft directional light, cinematic.`.replace(/\s+/g, " ").trim();
+function exportPng() {
+  fitAndRender(canvas, state);
+  const url = canvas.toDataURL('image/png');
+  const a = document.createElement('a');
+  const name = `couple-pose-${state.pose?.category || 'pose'}-${(state.pose?.seed||'seed').replace(/\W+/g,'-')}.png`;
+  a.download = name; a.href = url; a.click();
 }
 
-/**
- * Renderer
- */
-function initRenderer(canvas) {
-  const ctx = canvas.getContext("2d");
-  const DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
-  function resize() {
-    const cssWidth = canvas.clientWidth;
-    const cssHeight = Math.max(400, Math.floor(cssWidth * 2 / 3));
-    canvas.style.height = `${cssHeight}px`;
-    canvas.width = Math.floor(cssWidth * DPR);
-    canvas.height = Math.floor(cssHeight * DPR);
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  }
-  resize();
-  window.addEventListener("resize", resize);
-
-  function clear() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // Background grid
-    const w = canvas.clientWidth; const h = canvas.clientHeight;
-    const step = 40;
-    ctx.save();
-    ctx.globalAlpha = 0.15;
-    ctx.strokeStyle = "#1c2545";
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= w; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    ctx.restore();
-  }
-
-  function worldToCanvas(p) {
-    const w = canvas.clientWidth; const h = canvas.clientHeight;
-    return vec(p.x * w, p.y * h);
-  }
-
-  function drawSkeleton(skel, color, proportions) {
-    const line = (a, b, width = 3) => {
-      const pa = worldToCanvas(a), pb = worldToCanvas(b);
-      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
-      ctx.lineWidth = width; ctx.strokeStyle = color; ctx.stroke();
-    };
-    const joint = (p, r = 4) => {
-      const pc = worldToCanvas(p);
-      ctx.beginPath(); ctx.arc(pc.x, pc.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = color; ctx.fill();
-      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(255,255,255,0.25)"; ctx.stroke();
-    };
-
-    // Bones
-    for (const [aName, bName] of BONE_CONNECTIONS) {
-      line(skel.get(aName), skel.get(bName), 3.5);
-    }
-
-    // Head circle
-    const head = skel.get("head");
-    const neck = skel.get("neck");
-    const r = Math.max(3, Math.hypot(...Object.values(worldToCanvas(head))) - Math.hypot(...Object.values(worldToCanvas(neck))) );
-    const pc = worldToCanvas(head);
-    ctx.beginPath(); ctx.arc(pc.x, pc.y, proportions.headRadius * canvas.clientHeight, 0, Math.PI * 2);
-    ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.stroke();
-
-    // Joints
-    for (const name of KEYPOINTS) { joint(skel.get(name)); }
-  }
-
-  function drawGroundLine() {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    ctx.beginPath(); ctx.moveTo(16, h - 16); ctx.lineTo(w - 16, h - 16);
-    ctx.strokeStyle = "#22304a"; ctx.lineWidth = 2; ctx.stroke();
-  }
-
-  return { clear, drawSkeleton, drawGroundLine };
+function exportJson() {
+  const data = {
+    seed: state.pose?.seed,
+    category: state.pose?.category,
+    ui: state.ui,
+    personA: roundJoints(state.pose?.personA?.joints),
+    personB: roundJoints(state.pose?.personB?.joints),
+    meta: { version: 1, generator: 'couple-pose-generator' },
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  const name = `couple-pose-${state.pose?.category || 'pose'}-${(state.pose?.seed||'seed').replace(/\W+/g,'-')}.json`;
+  a.download = name; a.href = URL.createObjectURL(blob); a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/**
- * UI wiring
- */
-function main() {
-  const canvas = document.getElementById("stage");
-  const overlayLabel = document.getElementById("overlayLabel");
-  const promptBox = document.getElementById("promptBox");
-
-  const seedInput = document.getElementById("seedInput");
-  const randomSeedBtn = document.getElementById("randomSeedBtn");
-  const categorySelect = document.getElementById("categorySelect");
-  const heightDiff = document.getElementById("heightDiff");
-  const closeness = document.getElementById("closeness");
-  const complexity = document.getElementById("complexity");
-  const mirror = document.getElementById("mirror");
-  const swap = document.getElementById("swap");
-
-  const newPoseBtn = document.getElementById("newPoseBtn");
-  const nudgeBtn = document.getElementById("nudgeBtn");
-  const resetViewBtn = document.getElementById("resetViewBtn");
-
-  const exportPngBtn = document.getElementById("exportPngBtn");
-  const exportJsonBtn = document.getElementById("exportJsonBtn");
-  const copyPromptBtn = document.getElementById("copyPromptBtn");
-
-  const renderer = initRenderer(canvas);
-
-  function genSeed() { return Math.random().toString(36).slice(2, 10); }
-
-  function readOptions(seedOverride) {
-    const seedString = seedOverride || (seedInput.value.trim() || genSeed());
-    seedInput.value = seedString;
-    return {
-      seedString,
-      heightDifference: parseFloat(heightDiff.value),
-      closeness: parseFloat(closeness.value),
-      complexity: parseFloat(complexity.value),
-      category: categorySelect.value,
-      mirror: mirror.checked,
-      swap: swap.checked,
-    };
-  }
-
-  let currentPose = null;
-
-  function renderPose() {
-    const { A, B, proportionsA, proportionsB, interaction } = currentPose;
-    renderer.clear();
-    renderer.drawGroundLine();
-    renderer.drawSkeleton(A, getCssVar("--blue"), proportionsA);
-    renderer.drawSkeleton(B, getCssVar("--red"), proportionsB);
-    overlayLabel.textContent = `Seed: ${options.seedString} — ${options.category} — ${interaction}`;
-  }
-
-  let options = readOptions();
-  function regenerate(seedOverride) {
-    options = readOptions(seedOverride);
-    currentPose = generatePose(options);
-    promptBox.value = describePose(currentPose, options);
-    renderPose();
-  }
-
-  function getCssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
-
-  // Initial seed and pose
-  if (!seedInput.value) seedInput.value = genSeed();
-  regenerate(seedInput.value);
-
-  // Events
-  randomSeedBtn.addEventListener("click", () => regenerate(genSeed()));
-  newPoseBtn.addEventListener("click", () => regenerate());
-  nudgeBtn.addEventListener("click", () => {
-    // Slight seed mutation
-    const mutated = options.seedString + "-" + Math.floor(Math.random() * 1000);
-    regenerate(mutated);
-  });
-  resetViewBtn.addEventListener("click", () => {
-    // No-op currently, canvas auto-resizes; we regenerate to reset
-    regenerate(options.seedString);
-  });
-
-  for (const el of [categorySelect, heightDiff, closeness, complexity, mirror, swap]) {
-    el.addEventListener("change", () => regenerate(options.seedString));
-    if (el.tagName === "INPUT" && el.type === "range") {
-      el.addEventListener("input", () => regenerate(options.seedString));
-    }
-  }
-
-  copyPromptBtn.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(promptBox.value); copyPromptBtn.textContent = "Copied!"; }
-    catch { /* ignore */ }
-    finally { setTimeout(() => (copyPromptBtn.textContent = "Copy prompt"), 900); }
-  });
-
-  exportPngBtn.addEventListener("click", () => {
-    const link = document.createElement("a");
-    link.download = `couple-pose-${options.seedString}.png`;
-    link.href = canvas.toDataURL("image/png");
-    link.click();
-  });
-
-  exportJsonBtn.addEventListener("click", () => {
-    const serialize = (m) => {
-      const out = {}; for (const k of KEYPOINTS) out[k] = m.get(k);
-      return out;
-    };
-    const payload = {
-      options,
-      interaction: currentPose.interaction,
-      proportionsA: currentPose.proportionsA,
-      proportionsB: currentPose.proportionsB,
-      skeletonA: serialize(currentPose.A),
-      skeletonB: serialize(currentPose.B),
-      version: 1,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const link = document.createElement("a");
-    link.download = `couple-pose-${options.seedString}.json`;
-    link.href = URL.createObjectURL(blob);
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  });
+function roundJoints(j) {
+  if (!j) return null;
+  const r = {}; for (const k of Object.keys(j)) r[k] = { x: Math.round(j[k].x*100)/100, y: Math.round(j[k].y*100)/100 };
+  return r;
 }
 
-window.addEventListener("DOMContentLoaded", main);
+async function copyPrompt() {
+  const p = state.pose;
+  if (!p) return;
+  const heightDelta = (state.ui.heightDiffPct > 0 ? 'one slightly taller' : state.ui.heightDiffPct < 0 ? 'one slightly shorter' : 'similar height');
+  const prompt = `Two people, ${p.categoryLabel.toLowerCase()}, ${heightDelta}, full body, clean silhouetted skeleton.`;
+  try {
+    await navigator.clipboard.writeText(prompt);
+    flashStatus('Prompt copied');
+  } catch (e) {
+    flashStatus('Could not copy; permissions error');
+  }
+}
+
+function flashStatus(msg) {
+  statusText.textContent = msg;
+  setTimeout(() => { statusText.textContent = `${state.pose?.categoryLabel || 'Ready'} • seed: ${state.pose?.seed || ''}`; }, 1500);
+}
+
+// Boot
+initUI();
+regenerate();
