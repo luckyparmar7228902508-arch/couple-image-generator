@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Couple Pose Generator</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="controls">
+        <header class="brand">
+          <h1>Couple Pose Generator</h1>
+          <p class="subtitle">Generate and export two-person poses</p>
+        </header>
+
+        <section class="panel">
+          <h2>Generation</h2>
+          <div class="row">
+            <label for="seedInput">Seed</label>
+            <input id="seedInput" type="text" placeholder="e.g. cozy-sunset-42" />
+            <button id="randomizeBtn" title="Randomize seed (R)">Randomize</button>
+          </div>
+          <div class="row">
+            <label for="categorySelect">Category</label>
+            <select id="categorySelect" aria-label="Pose category"></select>
+          </div>
+          <div class="row actions">
+            <button id="generateBtn" class="primary" title="Generate pose (G)">Generate Pose</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Tuning</h2>
+          <div class="row">
+            <label for="variationSlider">Variation <output id="variationValue">50</output>%</label>
+            <input id="variationSlider" type="range" min="0" max="100" value="50" />
+          </div>
+          <div class="row">
+            <label for="closenessSlider">Closeness <output id="closenessValue">70</output>%</label>
+            <input id="closenessSlider" type="range" min="0" max="100" value="70" />
+          </div>
+          <div class="row">
+            <label for="heightDiffSlider">Height diff <output id="heightDiffValue">0</output>%</label>
+            <input id="heightDiffSlider" type="range" min="-30" max="30" value="0" />
+          </div>
+          <div class="row">
+            <label for="rotationSlider">Rotation <output id="rotationValue">0</output>°</label>
+            <input id="rotationSlider" type="range" min="-45" max="45" value="0" />
+          </div>
+          <div class="row">
+            <label for="scaleSlider">Scale <output id="scaleValue">100</output>%</label>
+            <input id="scaleSlider" type="range" min="50" max="150" value="100" />
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Display</h2>
+          <div class="row toggles">
+            <label><input id="showBones" type="checkbox" checked /> Bones</label>
+            <label><input id="showJoints" type="checkbox" checked /> Joints</label>
+            <label><input id="showLabels" type="checkbox" /> Labels</label>
+            <label><input id="thickStyle" type="checkbox" /> Silhouette</label>
+            <label><input id="mirrorB" type="checkbox" /> Mirror partner B</label>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Export</h2>
+          <div class="row actions">
+            <button id="copyPromptBtn" title="Copy text prompt">Copy Prompt</button>
+            <button id="exportPngBtn" title="Download PNG (S)">Download PNG</button>
+            <button id="exportJsonBtn" title="Download JSON (J)">Download JSON</button>
+          </div>
+        </section>
+
+        <footer class="panel footnote">
+          <div id="statusText">Ready.</div>
+          <div class="shortcuts">
+            Shortcuts: <kbd>R</kbd> randomize, <kbd>G</kbd> generate, <kbd>S</kbd> PNG, <kbd>J</kbd> JSON
+          </div>
+        </footer>
+      </aside>
+
+      <main id="stage">
+        <div id="canvas-container">
+          <canvas id="viewport" width="1200" height="800" aria-label="Pose preview"></canvas>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="./app.js" defer></script>
+  </body>
+</html>
